@@ -9,7 +9,6 @@ from collections import Counter, defaultdict
 import argparse
 from pathlib import Path
 
-print("-------------STARTER ANALYSE-------------")
 
 def pcap_fil(verdi):
     sti = Path(verdi)
@@ -20,19 +19,6 @@ def pcap_fil(verdi):
         #Check that the file exist
         raise argparse.ArgumentTypeError(f"Kan ikke finne {sti}")
     return sti
-
-
-
-parser = argparse.ArgumentParser(description="Analyserer en pcap eller pcapng fil")
-parser.add_argument("filename", type=pcap_fil, help="Filen klar til lesing")
-args = parser.parse_args()
-
-try:
-    packets = rdpcap(str(args.filename))
-except (OSError, EOFError, Scapy_Exception) as feil:
-    parser.error(f"Kan ikke lese {args.filename}: {feil}")
-
-print(f"Leser {len(packets)} pakker")
 
 
 
@@ -74,8 +60,7 @@ def oppsummer(rader):
     print("Porter:   ", Counter(r["dport"] for r in rader if r["dport"] is not None).most_common(5))
 
 
-rader = [hent_info(p) for p in packets]
-#oppsummer(rader)
+
 
 UKRYPTERTE_PORTER = {
     ("TCP", 21): "FTP",
@@ -159,14 +144,38 @@ def skriv_portskanning(funn):
 
 
 
-oppsummer(rader)
-skriv_ukryptert(finn_ukryptert(rader))
-
-#Sjekker for rask og treg SYN SCAN 
-print("\n--- Rask skanning (60 sekunder) ---")
-skriv_portskanning(finn_portskanning(rader, grense=20, vindu=60))
-print("\n--- Treg skanning (1 time) ---")
-skriv_portskanning(finn_portskanning(rader, grense=50, vindu=3600))
 
 
-print("-------------ANALYSE FULLFØRT-------------")
+def main():
+    print("-------------STARTER ANALYSE-------------")
+
+    
+    parser = argparse.ArgumentParser(description="Analyserer en pcap eller pcapng fil")
+    parser.add_argument("filename", type=pcap_fil, help="Filen klar til lesing")
+    args = parser.parse_args()
+
+    try:
+        packets = rdpcap(str(args.filename))
+    except (OSError, EOFError, Scapy_Exception) as feil:
+        parser.error(f"Kan ikke lese {args.filename}: {feil}")
+
+    print(f"Leser {len(packets)} pakker")
+
+    rader = [hent_info(p) for p in packets]
+    oppsummer(rader)
+    skriv_ukryptert(finn_ukryptert(rader))
+    
+
+    #Sjekker for rask og treg SYN SCAN 
+    print("\n--- Rask skanning (60 sekunder) ---")
+    skriv_portskanning(finn_portskanning(rader, grense=20, vindu=60))
+    print("\n--- Treg skanning (1 time) ---")
+    skriv_portskanning(finn_portskanning(rader, grense=50, vindu=3600))
+
+
+    print("-------------ANALYSE FULLFØRT-------------")
+
+
+
+if __name__ == "__main__":
+    main()
