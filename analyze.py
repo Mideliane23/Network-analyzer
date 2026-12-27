@@ -28,6 +28,7 @@ def hent_info(pakke):
         "nettverk": "annet", "transport": None,
         "src": None, "dst": None, "sport": None, "dport": None,
         "syn": False,
+        "mac": None,
     }
 
     # Lag 3 (og ARP)
@@ -35,9 +36,12 @@ def hent_info(pakke):
         info.update(nettverk="IPv4", src=pakke[IP].src, dst=pakke[IP].dst)
     elif IPv6 in pakke:
         info.update(nettverk="IPv6", src=pakke[IPv6].src, dst=pakke[IPv6].dst)
+    #elif ARP in pakke:
+     #   info.update(nettverk="ARP", src=pakke[ARP].psrc, dst=pakke[ARP].pdst)
     elif ARP in pakke:
-        info.update(nettverk="ARP", src=pakke[ARP].psrc, dst=pakke[ARP].pdst)
-
+        info.update(nettverk="ARP", src=pakke[ARP].psrc, dst=pakke[ARP].pdst,
+                    mac=pakke[ARP].hwsrc)
+    
     # Lag 4
     if TCP in pakke:
         info.update(transport="TCP", sport=pakke[TCP].sport, dport=pakke[TCP].dport)
@@ -144,6 +148,22 @@ def skriv_portskanning(funn):
 
 
 
+def finn_arp_spoofing(rader):
+    mac_per_ip = defaultdict(set)
+    for r in rader:
+        if r["nettverk"] == "ARP" and r["src"] != "0.0.0.0":
+            mac_per_ip[r["src"]].add(r["mac"])
+
+    return {ip: macer for ip, macer in mac_per_ip.items() if len(macer) > 1}
+
+
+def skriv_arp_spoofing(funn):
+    print("\nMulig ARP-spoofing:")
+    if not funn:
+        print("  Ingen treff")
+    for ip, macer in funn.items():
+        print(f"  {ip} er knyttet til {len(macer)} MAC-adresser: {', '.join(sorted(macer))}")
+
 
 
 def main():
@@ -172,6 +192,7 @@ def main():
     print("\n--- Treg skanning (1 time) ---")
     skriv_portskanning(finn_portskanning(rader, grense=50, vindu=3600))
 
+    skriv_arp_spoofing(finn_arp_spoofing(rader))
 
     print("-------------ANALYSE FULLFØRT-------------")
 
