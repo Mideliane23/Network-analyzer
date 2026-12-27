@@ -5,7 +5,7 @@
 
 #from scapy.all import rdpcap
 from scapy.all import ARP, ICMP, IP, TCP, UDP, IPv6, rdpcap
-from collections import Counter
+from collections import Counter, defaultdict 
 import argparse
 from pathlib import Path
 
@@ -15,24 +15,24 @@ def pcap_fil(verdi):
     sti = Path(verdi)
     if sti.suffix.lower() not in {".pcap", ".pcapng"}:
         #Check that the file has a pcap or pcapng (used in wireshark) ending
-        raise argparse.ArgumentTypeError("The file must have a .pcap ending")
+        raise argparse.ArgumentTypeError("Filen må ha en pcap eller pcapng ending")
     if not sti.is_file():
         #Check that the file exist
-        raise argparse.ArgumentTypeError(f"Cannot find the {sti}")
+        raise argparse.ArgumentTypeError(f"Kan ikke finne {sti}")
     return sti
 
 
 
-parser = argparse.ArgumentParser(description="Analyze a PCAP file")
-parser.add_argument("filename", type=pcap_fil, help="PCAP file to read")
+parser = argparse.ArgumentParser(description="Analyserer en pcap eller pcapng fil")
+parser.add_argument("filename", type=pcap_fil, help="Filen klar til lesing")
 args = parser.parse_args()
 
 try:
     packets = rdpcap(str(args.filename))
 except (OSError, EOFError, Scapy_Exception) as feil:
-    parser.error(f"Could not read {args.filename}: {feil}")
+    parser.error(f"Kan ikke lese {args.filename}: {feil}")
 
-print(f"Read {len(packets)} packets")
+print(f"Leser {len(packets)} pakker")
 
 
 
@@ -41,6 +41,7 @@ def hent_info(pakke):
         "tid": float(pakke.time), "lengde": len(pakke),
         "nettverk": "annet", "transport": None,
         "src": None, "dst": None, "sport": None, "dport": None,
+        "syn": False,
     }
 
     # Lag 3 (og ARP)
@@ -59,6 +60,10 @@ def hent_info(pakke):
     elif ICMP in pakke:
         info["transport"] = "ICMP"
 
+    # Sjekk for SYN flagg (mulighet for SYN Flood angrep)
+    if TCP in pakke:
+        flagg = pakke[TCP].flags
+        info["syn"] = bool(flagg.S and not flagg.A)
     return info
 
 
@@ -70,5 +75,68 @@ def oppsummer(rader):
 
 
 rader = [hent_info(p) for p in packets]
+#oppsummer(rader)
+
+UKRYPTERTE_PORTER = {
+    ("TCP", 21): "FTP",
+    ("TCP", 23): "Telnet",
+    ("TCP", 80): "HTTP",
+    ("TCP", 110): "POP3",
+    ("TCP", 143): "IMAP",
+    ("UDP", 69): "TFTP",
+    ("UDP", 161): "SNMP",
+    ("TCP", 502): "Modbus",
+}
+
+
+def finn_ukryptert(rader):
+    funn = Counter()
+    for r in rader:
+        til_tjener = UKRYPTERTE_PORTER.get((r["transport"], r["dport"]))
+        fra_tjener = UKRYPTERTE_PORTER.get((r["transport"], r["sport"]))
+
+        if til_tjener:
+            funn[(til_tjener, r["src"], r["dst"], r["dport"])] += 1
+        elif fra_tjener:
+            funn[(fra_tjener, r["dst"], r["src"], r["sport"])] += 1
+    return funn
+
+
+def skriv_ukryptert(funn):
+    print("\nMulig ukryptert trafikk:")
+    if not funn:
+        print("  Ingen treff på kjente porter")
+    for (tjeneste, klient, tjener, port), antall in funn.most_common():
+        print(f"  {tjeneste:<7} {klient} -> {tjener} port {port} ({antall} pakker)")
+
+
+def finn_portskanning(rader, grense=20):
+    """
+    Her er det satt en grense på 20 pakker. Dette er ikke en standard eller absolutt - men for å unngå falske positive. Dette bør vurderes etter å ha
+    sett opp mot normal trafikk. 
+    Den vurderer også kun etter mange porter på et mål. 
+    Det er også en svakhet at den ikke vurderer tid. Det er stor ulikhet på treff over 24 timer og noen minutter. 
+    Den vurderer per dags dato kun SYN skanninger. UDP-skanning og TCP-varianter som FIN, NULL og Xmas er ikke inkludert.
+    """
+    porter = defaultdict(set)
+    for r in rader:
+        if r["syn"]:
+            porter[(r["src"], r["dst"])].add(r["dport"])
+
+    return {par: p for par, p in porter.items() if len(p) >= grense}
+
+
+def skriv_portskanning(funn):
+    print("\nMulig portskanning:")
+    if not funn:
+        print("  Ingen treff")
+    for (kilde, maal), porter in sorted(funn.items(), key=lambda x: len(x[1]), reverse=True):
+        eksempler = ", ".join(str(p) for p in sorted(porter)[:5])
+        print(f"  {kilde} -> {maal}: {len(porter)} porter (f.eks. {eksempler})")
+
+
+
 oppsummer(rader)
+skriv_ukryptert(finn_ukryptert(rader))
+skriv_portskanning(finn_portskanning(rader))
 
