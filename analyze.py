@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 import argparse
 from pathlib import Path
 
-
+print("-------------STARTER ANALYSE-------------")
 
 def pcap_fil(verdi):
     sti = Path(verdi)
@@ -110,21 +110,44 @@ def skriv_ukryptert(funn):
         print(f"  {tjeneste:<7} {klient} -> {tjener} port {port} ({antall} pakker)")
 
 
-def finn_portskanning(rader, grense=20):
+def finn_portskanning(rader, grense=20, vindu=60):
     """
     Her er det satt en grense på 20 pakker. Dette er ikke en standard eller absolutt - men for å unngå falske positive. Dette bør vurderes etter å ha
     sett opp mot normal trafikk. 
     Den vurderer også kun etter mange porter på et mål. 
-    Det er også en svakhet at den ikke vurderer tid. Det er stor ulikhet på treff over 24 timer og noen minutter. 
     Den vurderer per dags dato kun SYN skanninger. UDP-skanning og TCP-varianter som FIN, NULL og Xmas er ikke inkludert.
     """
-    porter = defaultdict(set)
+    # Samle (tid, port) for hvert par av kilde og mål
+    forsok = defaultdict(list)
     for r in rader:
         if r["syn"]:
-            porter[(r["src"], r["dst"])].add(r["dport"])
+            forsok[(r["src"], r["dst"])].append((r["tid"], r["dport"]))
 
-    return {par: p for par, p in porter.items() if len(p) >= grense}
+    funn = {}
+    for par, hendelser in forsok.items():
+        hendelser.sort()
+        i_vindu = Counter()   # hvor mange ganger hver port finnes i vinduet
+        start = 0             # eldste forsøk som fortsatt er med
+        flest = set()
 
+        for tid, port in hendelser:
+            i_vindu[port] += 1
+
+            # Fjern forsøk som er for gamle
+            while tid - hendelser[start][0] > vindu:
+                gammel_port = hendelser[start][1]
+                i_vindu[gammel_port] -= 1
+                if i_vindu[gammel_port] == 0:
+                    del i_vindu[gammel_port]
+                start += 1
+
+            if len(i_vindu) > len(flest):
+                flest = set(i_vindu)
+
+        if len(flest) >= grense:
+            funn[par] = flest
+
+    return funn
 
 def skriv_portskanning(funn):
     print("\nMulig portskanning:")
@@ -138,5 +161,12 @@ def skriv_portskanning(funn):
 
 oppsummer(rader)
 skriv_ukryptert(finn_ukryptert(rader))
-skriv_portskanning(finn_portskanning(rader))
 
+#Sjekker for rask og treg SYN SCAN 
+print("\n--- Rask skanning (60 sekunder) ---")
+skriv_portskanning(finn_portskanning(rader, grense=20, vindu=60))
+print("\n--- Treg skanning (1 time) ---")
+skriv_portskanning(finn_portskanning(rader, grense=50, vindu=3600))
+
+
+print("-------------ANALYSE FULLFØRT-------------")
